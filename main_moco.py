@@ -8,6 +8,7 @@
 
 import argparse
 import builtins
+import gc
 import math
 import os
 import random
@@ -43,14 +44,14 @@ parser.add_argument(
     "-a",
     "--arch",
     metavar="ARCH",
-    default="resnet50",
+    default="resnet18",
     choices=model_names,
     help="model architecture: " + " | ".join(model_names) + " (default: resnet50)",
 )
 parser.add_argument(
     "-j",
     "--workers",
-    default=32,
+    default=8,
     type=int,
     metavar="N",
     help="number of data loading workers (default: 32)",
@@ -176,6 +177,8 @@ parser.add_argument(
 )
 parser.add_argument("--cos", action="store_true", help="use cosine lr schedule")
 
+parser.add_argument('--dummy', action='store_true', help="use fake data to benchmark")
+
 
 def main():
     args = parser.parse_args()
@@ -243,6 +246,7 @@ def main_worker(gpu, ngpus_per_node, args):
             world_size=args.world_size,
             rank=args.rank,
         )
+        print("init process group")
     # create model
     print("=> creating model '{}'".format(args.arch))
     model = moco.builder.MoCo(
@@ -279,11 +283,11 @@ def main_worker(gpu, ngpus_per_node, args):
         torch.cuda.set_device(args.gpu)
         model = model.cuda(args.gpu)
         # comment out the following line for debugging
-        raise NotImplementedError("Only DistributedDataParallel is supported.")
-    else:
+        # raise NotImplementedError("Only DistributedDataParallel is supported.")
+    """else:
         # AllGather implementation (batch shuffle, queue update, etc.) in
         # this code only supports DistributedDataParallel.
-        raise NotImplementedError("Only DistributedDataParallel is supported.")
+        raise NotImplementedError("Only DistributedDataParallel is supported.")"""
 
     # define loss function (criterion) and optimizer
     criterion = nn.CrossEntropyLoss().cuda(args.gpu)
@@ -319,10 +323,10 @@ def main_worker(gpu, ngpus_per_node, args):
     cudnn.benchmark = True
 
     # Data loading code
-    traindir = os.path.join(args.data, "train")
     normalize = transforms.Normalize(
         mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
     )
+
     if args.aug_plus:
         # MoCo v2's aug: similar to SimCLR https://arxiv.org/abs/2002.05709
         augmentation = [
@@ -346,10 +350,16 @@ def main_worker(gpu, ngpus_per_node, args):
             transforms.ToTensor(),
             normalize,
         ]
+    if args.dummy:
+        print("=> Dummy data is used!")
+        train_dataset = datasets.FakeData(2500, (3, 224, 224), 1000, moco.loader.TwoCropsTransform(transforms.Compose(augmentation)))
+    else :
+        traindir = os.path.join(args.data, "train")
 
-    train_dataset = datasets.ImageFolder(
-        traindir, moco.loader.TwoCropsTransform(transforms.Compose(augmentation))
-    )
+        train_dataset = datasets.ImageFolder(
+            traindir, moco.loader.TwoCropsTransform(transforms.Compose(augmentation))
+        )
+
 
     if args.distributed:
         train_sampler = torch.utils.data.distributed.DistributedSampler(train_dataset)
@@ -509,10 +519,14 @@ def accuracy(output, target, topk=(1,)):
 
         res = []
         for k in topk:
-            correct_k = correct[:k].view(-1).float().sum(0, keepdim=True)
+            #correct_k = correct[:k].view(-1).float().sum(0, keepdim=True)
+            correct_k = correct[:k].reshape(-1).float().sum(0, keepdim=True)
+
             res.append(correct_k.mul_(100.0 / batch_size))
         return res
 
 
 if __name__ == "__main__":
+    gc.collect()
+    torch.cuda.empty_cache()
     main()
