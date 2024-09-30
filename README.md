@@ -36,6 +36,9 @@ diff main_lincls.py <(curl https://raw.githubusercontent.com/pytorch/examples/ma
 
 
 ### Unsupervised Training
+'''
+python main_moco.py   -a resnet18   --lr 0.03   --batch-size 64   --dist-url 'tcp://localhost:10001' --multiprocessing-distributed --world-size 1 --rank 0 \ DIR --dummy
+'''
 
 This implementation only supports **multi-gpu**, **DistributedDataParallel** training, which is faster and simpler; single-gpu or DataParallel training is not supported.
 
@@ -48,6 +51,10 @@ python main_moco.py \
   --dist-url 'tcp://localhost:10001' --multiprocessing-distributed --world-size 1 --rank 0 \
   [your imagenet-folder with train and val folders]
 ```
+
+
+
+
 This script uses all the default hyper-parameters as described in the MoCo v1 paper. To run MoCo v2, set `--mlp --moco-t 0.2 --aug-plus --cos`.
 
 ***Note***: for 4-gpu training, we recommend following the [linear lr scaling recipe](https://arxiv.org/abs/1706.02677): `--lr 0.015 --batch-size 128` with 4 gpus. We got similar results using this setting.

@@ -5,8 +5,92 @@
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
+
+class SimpleModel1(nn.Module):
+    def __init__(self, num_classes):
+        super().__init__()
+        self.flatten = nn.Flatten()
+        self.linear_stack = nn.Sequential(
+            nn.Linear(200, num_classes)
+        )
+
+    def forward(self, x):
+        #x = self.flatten(x)
+        return self.linear_stack(x)
+        
+class SimpleModel2(nn.Module):
+    def __init__(self, num_classes):
+        super(SimpleModel, self).__init__()
+        self.fc1 = nn.Linear(400, 200)
+        self.fc2 = nn.Linear(200, num_classes)
+        
+    def forward(self, x):
+        x = torch.flatten(x, 1)  # Flatten the input tensor
+        x = torch.relu(self.fc1(x))
+        x = self.fc2(x)
+        return x
 
 
+class Simple1DNet(nn.Module):
+    def __init__(self, input_length=200, num_classes=10):
+        super(Simple1DNet, self).__init__()
+        f = 5
+        p = 1
+        s = 1
+        self.conv = nn.Conv1d(1, 16, kernel_size=f, stride=s, padding=p)
+        self.pool = nn.MaxPool1d(2)
+        # Assuming the input length is 200, calculate the flattened size after conv layers
+        self.flatten = nn.Flatten()
+        output_length =  (input_length-f+2*p)+1 #((input_length-f+2*p)/s)+1
+        self.fc1 = nn.Linear(16 * output_length//2, num_classes)
+
+    def forward(self, x):
+        x = torch.reshape(x ,(-1,1, 200))
+        x = F.relu(self.conv(x))
+        x = self.pool(x)
+        #x = self.flatten(x)
+        #print("before reshape" ,x.shape)
+        x = x.reshape((-1,1584))
+        x = self.fc1(x)
+        return x
+
+class Simple1DNet3(nn.Module):
+    def __init__(self, input_length=200, num_classes=128):
+        super(Simple1DNet3, self).__init__()
+        f = 5
+        p = 1
+        s = 1
+        self.conv1 = nn.Conv1d(3, 16, kernel_size=f, stride=s, padding=p)
+        self.pool = nn.MaxPool1d(2)
+        # Assuming the input length is 200, calculate the flattened size after conv layers
+        self.flatten = nn.Flatten()
+        output_length = (input_length-f+2*p)+1 #((input_length-f+2*p)/s)+1
+        self.fc1 = nn.Linear(16 * output_length//2, num_classes)
+
+    def forward(self, x):
+        x = torch.reshape(x ,(-1,3, 200))
+        x = F.relu(self.conv1(x))
+        x = self.pool(x)
+        x = x.reshape((-1,1584))  # 1584 = n_channels_out * output_length//2 = 16 * 198//2
+        x = self.fc1(x)
+        return x
+
+
+class SimpleLSTM(nn.Module):
+    def __init__(self, input_size=3, hidden_size=128, num_layers=1, num_classes = 128):
+        super(SimpleLSTM, self).__init__()
+        self.lstm = nn.LSTM(input_size, hidden_size, num_layers, batch_first=True)
+        self.fc = nn.Linear(hidden_size, num_classes)  # Fully connected layer for output
+
+    def forward(self, x):
+        # LSTM forward pass
+        #print("x : ", x.shape)
+        x = torch.reshape(x, (-1, 200, 3))
+        #print("x : ", x.shape)
+        out, (hn, cn) = self.lstm(x)
+        out = self.fc(F.relu(out[:, -1, :]))  # Take the last output for final prediction
+        return out
 class MoCo(nn.Module):
     """
     Build a MoCo model with: a query encoder, a key encoder, and a queue
@@ -14,6 +98,7 @@ class MoCo(nn.Module):
     """
 
     def __init__(self, base_encoder, dim=128, K=65536, m=0.999, T=0.07, mlp=False):
+
         """
         dim: feature dimension (default: 128)
         K: queue size; number of negative keys (default: 65536)
@@ -133,7 +218,6 @@ class MoCo(nn.Module):
         Output:
             logits, targets
         """
-
         # compute query features
         q = self.encoder_q(im_q)  # queries: NxC
         q = nn.functional.normalize(q, dim=1)
@@ -154,6 +238,7 @@ class MoCo(nn.Module):
         # compute logits
         # Einstein sum is more intuitive
         # positive logits: Nx1
+
         l_pos = torch.einsum("nc,nc->n", [q, k]).unsqueeze(-1)
         # negative logits: NxK
         l_neg = torch.einsum("nc,ck->nk", [q, self.queue.clone().detach()])

@@ -250,6 +250,7 @@ def main_worker(gpu, ngpus_per_node, args):
     # create model
     print("=> creating model '{}'".format(args.arch))
     model = moco.builder.MoCo(
+        #moco.builder.FCNN1,
         models.__dict__[args.arch],
         args.moco_dim,
         args.moco_k,
