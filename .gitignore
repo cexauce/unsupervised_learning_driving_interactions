@@ -3,6 +3,7 @@
 *.csv
 *.png
 *.jpg
+!docs/**
 
 # checkpoints and training runs
 *.tar

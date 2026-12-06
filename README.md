@@ -1,14 +1,65 @@
 # Unsupervised Interaction Classification
 
-Learn to group **vehicle interactions** (following, overtaking, crossing, head-on, ...) from
-GPS trajectories, without labels.
+Colombe M'Boungou, Sascha Hornhauer — Center for Robotics (CAOR)
 
-Each *encounter* is a pair of vehicles observed over 200 time steps. It is described by the position
-of one vehicle relative to the other, in polar coordinates: `r` (distance, meters), `cos θ`, `sin θ`.
-An encoder (LSTM or 1D CNN) is trained with [MoCo](https://arxiv.org/abs/1911.05722) contrastive
-learning to map each encounter to a 128-d vector, so that similar interactions end up close
-together. The vectors are then clustered or searched (nearest neighbours, t-SNE, outliers) to find
-types of interactions.
+Identify and cluster typical **interactions between road agents** from their trajectories, **without
+labels**.
+
+<p align="center">
+  <img src="docs/two_cars_intersection.jpg" width="700" alt="Two cars at a 4-way intersection: A turns left, B goes straight">
+  <br>
+  <em>A typical 2-car interaction: A and B arrive at a 4-way intersection at the same time. B has
+  priority, so A waits, B goes straight, then A turns left.</em>
+</p>
+
+## Motivation
+
+In road traffic, a social interaction is "a dynamic sequence of acts that mutually consider the
+actions and reactions of individuals through information exchange process between two or more agents
+to maximize benefits and minimize costs" (Wang et al., *Social Interactions for Autonomous Driving: A Review and Perspectives*, 2022).
+Yielding at an intersection, overtaking, or letting a pedestrian cross are typical examples. There are
+far too many such scenarios to enumerate, collect and annotate one by one, so we want to discover them
+from data, in an unsupervised way.
+
+This is useful for:
+
+- **Autonomous driving.** Prediction methods based on physics and map data have no access to other
+  agents' intentions. Knowing the typical interactions, including how human drivers bend the rules,
+  helps predict what they will do. It also helps mine the rare interesting scenarios out of driving
+  logs, where most samples are just the ego car driving straight, to build training and test sets.
+- **Road safety and urban planning.** Analyzing infrastructure, traffic and accidents.
+
+Unsupervised learning also scales to large datasets and can find patterns nobody anticipated. The
+main challenges are the lack of labels, the large variability within each scenario (the same overtake
+looks different depending on the driver, traffic, weather, ...), missing context (turn signals, traffic
+signs), and evaluation: clustering metrics tell how well the data separates, not whether the clusters
+are meaningful.
+
+## Approach
+
+We focus on **2-vehicle interactions** and learn a representation of them with contrastive learning.
+
+1. **Finding driving encounters.** Pairs of GPS samples from two different vehicles that are less than
+   100 m and 5 s apart are found with a KD-tree. They are grouped into temporally contiguous sequences
+   per vehicle pair (a new encounter starts after a 10 min gap), and each encounter is resampled to
+   200 time steps. *This preprocessing is not part of this repository; the training script starts
+   from its output (see [Data](#data)).*
+2. **Input encoding.** Each time step is the position of the other vehicle in **relative polar
+   coordinates** `(r, cos θ, sin θ)`: `r` is the distance between the two vehicles and θ the angle to
+   the other vehicle. Absolute coordinates are arbitrary and irrelevant to the interaction, and the
+   signs of `cos θ` and `sin θ` directly tell where the other vehicle is relative to the ego vehicle.
+3. **Contrastive learning.** An encoder (1D CNN or LSTM) is trained with
+   [MoCo](https://arxiv.org/abs/1911.05722) to map each encounter to a 128-d vector, so that two
+   augmented views of the same encounter are close and different encounters are far apart.
+4. **Analysis of the embedding.** Clustering (each cluster should be a type of interaction), t-SNE
+   visualization, nearest neighbours of an encounter, and outliers (Mahalanobis distance to a Gaussian
+   fitted on the vectors).
+
+The model was trained on **2,579 driving encounters** extracted from the University of Michigan
+Safety Pilot Model Deployment (SPMD)
+connected-vehicle dataset. Applying the same method to the HAIBRID dataset, interactions with more than
+two agents (e.g. three cars at a junction, a car yielding to a pedestrian), and richer encoders are
+next steps.
 
 ## Setup
 
