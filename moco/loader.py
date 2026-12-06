@@ -7,7 +7,6 @@ import random
 
 from PIL import ImageFilter
 import torch
-import numpy as np
 
 
 class TwoCropsTransform:
@@ -34,22 +33,18 @@ class GaussianBlur:
         return x
 
 
+# Trajectory augmentations
+# All operate on a torch tensor x : [T, 3] = [time, (r, cos(theta), sin(theta))]
+# and return a new tensor (the input is never modified in place).
+
+
 # Data Augmentation
 # by switching the reference
 class AugReferenceSwitch :
-    def __init__(self):
-        pass
     def __call__(self, x):
-        # x : [200, 3]
         # r, cos(theta), sin(theta) -> r, - cos(theta), - sin(theta) because theta-> theta + Pi
-
-        # Make a copy of x to avoid modifying the original array
-        x_ = np.copy(x)
-
-        # Flip the signs of cos(theta) and sin(theta)
-        x_[:, 1] = -x[:, 1]  # Flip sign of cos(theta)
-        x_[:, 2] = -x[:, 2]  # Flip sign of sin(theta)
-
+        x_ = x.clone()
+        x_[:, 1:3] = -x[:, 1:3]
         return x_
 
 
@@ -58,17 +53,10 @@ class AugNoiseR :
     def __init__(self, magnitude=.5):
         self.magnitude = magnitude
     def __call__(self, x):
-        #print("Augment x shape :",x.shape)
-
-        # Generate random noise for the r component with the given magnitude
-
-        if x.shape[1] == 1:
-            noise = torch.mul(torch.rand(200) , self.magnitude)
-            return x + noise
-        else :
-            noise = np.random.randn(x.shape[0], 1)  * self.magnitude
-            x[:,0] = x[:,0] + noise
-            return x
+        # Gaussian noise on the r component with the given magnitude (same unit as r)
+        x_ = x.clone()
+        x_[:, 0] = x[:, 0] + torch.randn(x.shape[0]) * self.magnitude
+        return x_
 
 
 # Data Augmentation by adding noise to Theta
@@ -76,15 +64,19 @@ class AugNoiseTheta :
     def __init__(self, magnitude=1e-3):
         self.magnitude = magnitude
     def __call__(self, x):
-        #print("Augment x shape :",x.shape)
-
-        # Add random noise to the theta component with the given magnitude
-        theta = np.arctan2(x[:,2] , x[:,1])   # theta = arctan(y/x)
-        # add noise to theta
-        noise = np.random.randn(x.shape[0], 1) * self.magnitude
-        theta = np.clip(theta + noise, a_min=-np.pi/2, a_max=np.pi/2)
-        x[:, 1] = np.cos(theta)
-        x[:, 2] = np.sin(theta)
-        return x
+        # Add random noise (radians) to the theta component with the given magnitude
+        theta = torch.atan2(x[:, 2], x[:, 1])   # theta = arctan(y/x)
+        theta = theta + torch.randn(x.shape[0]) * self.magnitude
+        x_ = x.clone()
+        x_[:, 1] = torch.cos(theta)
+        x_[:, 2] = torch.sin(theta)
+        return x_
 
 
+# Standardize the features (applied after the augmentations)
+class Normalize :
+    def __init__(self, mean, std):
+        self.mean = torch.as_tensor(mean, dtype=torch.float32)
+        self.std = torch.as_tensor(std, dtype=torch.float32)
+    def __call__(self, x):
+        return (x - self.mean) / self.std

@@ -1,0 +1,19 @@
+# data and generated outputs
+*.zip
+*.csv
+*.png
+*.jpg
+
+# checkpoints and training runs
+*.tar
+*.pth
+checkpoints/
+runs/
+
+# python / jupyter
+__pycache__/
+.ipynb_checkpoints/
+Visualizing Encoded Space.ipynb
+
+# LibreOffice lock files
+.~lock.*#

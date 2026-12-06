@@ -19,8 +19,6 @@ import warnings
 import moco.builder
 import moco.loader
 import dataset
-import numpy as np
-import pandas as pd
 import torch
 import torch.backends.cudnn as cudnn
 import torch.distributed as dist
@@ -30,26 +28,27 @@ import torch.nn.parallel
 import torch.optim
 import torch.utils.data
 import torch.utils.data.distributed
-import torchvision.datasets as datasets
-import torchvision.models as models
 import torchvision.transforms as transforms
-import pandas
 
-model_names = sorted(
-    name
-    for name in models.__dict__
-    if name.islower() and not name.startswith("__") and callable(models.__dict__[name])
-)
+encoders = {
+    "lstm": moco.builder.SimpleLSTM,
+    "conv1d": moco.builder.Simple1DNet3,
+}
 
-parser = argparse.ArgumentParser(description="PyTorch ImageNet Training")
-parser.add_argument("data", metavar="DIR", help="path to dataset")
+parser = argparse.ArgumentParser(description="MoCo on vehicle encounter trajectories")
 parser.add_argument(
-    "-a",
-    "--arch",
-    metavar="ARCH",
-    default="resnet18",
-    choices=model_names,
-    help="model architecture: " + " | ".join(model_names) + " (default: resnet50)",
+    "data",
+    metavar="CSV",
+    nargs="?",
+    default="../Data/Relative Polar Coord r_cos_sin.csv",
+    help="path to the relative polar coordinates csv (r, cos, sin per encounter time step)",
+)
+parser.add_argument(
+    "-e",
+    "--encoder",
+    default="lstm",
+    choices=sorted(encoders),
+    help="encoder architecture (default: lstm)",
 )
 parser.add_argument(
     "-j",
@@ -123,6 +122,12 @@ parser.add_argument(
     help="path to latest checkpoint (default: none)",
 )
 parser.add_argument(
+    "--save-dir",
+    default="runs",
+    type=str,
+    help="directory where checkpoints are saved (default: runs)",
+)
+parser.add_argument(
     "--world-size",
     default=-1,
     type=int,
@@ -180,7 +185,10 @@ parser.add_argument(
 )
 parser.add_argument("--cos", action="store_true", help="use cosine lr schedule")
 
-parser.add_argument('--dummy', action='store_true', help="use fake data to benchmark")
+parser.add_argument(
+    "--noise-r", default=0.5, type=float, help="std of the noise added to r (default: 0.5)"
+)
+parser.add_argument('--dummy', action='store_true', help="use synthetic encounters instead of the csv")
 
 
 def main():
@@ -235,6 +243,12 @@ def main_worker(gpu, ngpus_per_node, args):
 
     if args.gpu is not None:
         print("Use GPU: {} for training".format(args.gpu))
+        args.device = torch.device("cuda", args.gpu)
+    elif torch.cuda.is_available():
+        args.device = torch.device("cuda")
+    else:
+        args.device = torch.device("cpu")
+    print("Device:", args.device)
 
     if args.distributed:
         if args.dist_url == "env://" and args.rank == -1:
@@ -251,10 +265,10 @@ def main_worker(gpu, ngpus_per_node, args):
         )
         print("init process group")
     # create model
-    print("=> creating model '{}'".format(args.arch))
+    print("=> creating model '{}'".format(args.encoder))
     model = moco.builder.MoCo(
-        moco.builder.SimpleLSTM, #   Simple1DNet3 ,#models.__dict__[args.arch],
-        128, #args.moco_dim,
+        encoders[args.encoder],
+        args.moco_dim,
         args.moco_k,
         args.moco_m,
         args.moco_t,
@@ -283,18 +297,14 @@ def main_worker(gpu, ngpus_per_node, args):
             # DistributedDataParallel will divide and allocate batch_size to all
             # available GPUs if device_ids are not set
             model = torch.nn.parallel.DistributedDataParallel(model)
-    elif args.gpu is not None:
-        torch.cuda.set_device(args.gpu)
-        model = model.cuda(args.gpu)
-        # comment out the following line for debugging
-        # raise NotImplementedError("Only DistributedDataParallel is supported.")
-    """else:
-        # AllGather implementation (batch shuffle, queue update, etc.) in
-        # this code only supports DistributedDataParallel.
-        raise NotImplementedError("Only DistributedDataParallel is supported.")"""
+    else:
+        # single process (one GPU or CPU): no batch shuffle across GPUs, see MoCo.forward
+        if args.gpu is not None:
+            torch.cuda.set_device(args.gpu)
+        model = model.to(args.device)
 
     # define loss function (criterion) and optimizer
-    criterion = nn.CrossEntropyLoss().cuda(args.gpu)
+    criterion = nn.CrossEntropyLoss().to(args.device)
 
     optimizer = torch.optim.SGD(
         model.parameters(),
@@ -307,12 +317,7 @@ def main_worker(gpu, ngpus_per_node, args):
     if args.resume:
         if os.path.isfile(args.resume):
             print("=> loading checkpoint '{}'".format(args.resume))
-            if args.gpu is None:
-                checkpoint = torch.load(args.resume)
-            else:
-                # Map model to be loaded to specified single gpu.
-                loc = "cuda:{}".format(args.gpu)
-                checkpoint = torch.load(args.resume, map_location=loc)
+            checkpoint = torch.load(args.resume, map_location=args.device)
             args.start_epoch = checkpoint["epoch"]
             model.load_state_dict(checkpoint["state_dict"])
             optimizer.load_state_dict(checkpoint["optimizer"])
@@ -327,62 +332,34 @@ def main_worker(gpu, ngpus_per_node, args):
     cudnn.benchmark = True
 
     # Data loading code
-    """normalize = transforms.Normalize(
-        mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
-    )"""
-    #normalize = transforms.Normalize( mean = [44.5614, 0.1166, 0.00284], std = [19.957446188361477, 0.17496856485725615, 0.9776401263731728])
-
-    if args.aug_plus:
-        # MoCo v2's aug: similar to SimCLR https://arxiv.org/abs/2002.05709
-        augmentation = [
-            transforms.RandomResizedCrop(224, scale=(0.2, 1.0)),
-            transforms.RandomApply(
-                [transforms.ColorJitter(0.4, 0.4, 0.4, 0.1)], p=0.8  # not strengthened
-            ),
-            transforms.RandomGrayscale(p=0.2),
-            transforms.RandomApply([moco.loader.GaussianBlur([0.1, 2.0])], p=0.5),
-            transforms.RandomHorizontalFlip(),
-            transforms.ToTensor(),
-            normalize,
-        ]
-    else:
-        # MoCo v1's aug: the same as InstDisc https://arxiv.org/abs/1805.01978
-        """augmentation = [
-            transforms.RandomResizedCrop(224, scale=(0.2, 1.0)),
-            transforms.RandomGrayscale(p=0.2),
-            transforms.ColorJitter(0.4, 0.4, 0.4, 0.4),
-            transforms.RandomHorizontalFlip(),
-            transforms.ToTensor(),
-            normalize,
-        ]"""
-        augmentation = [
-            transforms.ToTensor(),
-            #moco.loader.AugReferenceSwitch(),
-            moco.loader.AugNoiseR(magnitude = .5),
-            #moco.loader.AugNoiseTheta(magnitude = 1e-3),
-        ]
     if args.dummy:
         print("=> Dummy data is used!")
-        #train_dataset = datasets.FakeData(2500, (1,1, 200), 1000, moco.loader.TwoCropsTransform(transforms.Compose(augmentation)))
-
-        df = pd.read_csv("../Data/Relative Polar Coord r_cos_sin.csv")
-        r_cos_sin = np.array([df[df['encounter_id'] == i] for i in df.encounter_id.unique()])
-        time_series = np.float32(r_cos_sin[:, :, 2:])
-        print("r_cos_sin :", time_series.shape)
-
-        time_series = time_series.reshape((time_series.shape[0],3, time_series.shape[1])) # shape = 2579, 1, 200
-
-        # augmentation transform
-        aug_trans = moco.loader.TwoCropsTransform(transforms.Compose(augmentation))
-
-        train_dataset = dataset.TimeSeriesDataset(time_series, transform= aug_trans)
+        time_series, _ = dataset.synthetic_encounters()
     else:
-        traindir = os.path.join(args.data, "train")
+        time_series = dataset.load_encounters_csv(args.data)
+    print("r_cos_sin :", time_series.shape)  # [N_encounters, T, (r, cos, sin)]
 
-        train_dataset = datasets.ImageFolder(
-            traindir, moco.loader.TwoCropsTransform(transforms.Compose(augmentation))
-        )
+    # standardize r; cos and sin are already in [-1, 1]
+    r = time_series[:, :, 0]
+    norm_mean, norm_std = [float(r.mean()), 0.0, 0.0], [float(r.std()), 1.0, 1.0]
+    print("normalize mean :", norm_mean, "std :", norm_std)
 
+    if args.aug_plus:
+        augmentation = [
+            transforms.RandomApply([moco.loader.AugReferenceSwitch()], p=0.5),
+            moco.loader.AugNoiseR(magnitude=args.noise_r),
+            moco.loader.AugNoiseTheta(magnitude=1e-2),
+        ]
+    else:
+        augmentation = [
+            moco.loader.AugNoiseR(magnitude=args.noise_r),
+        ]
+    augmentation.append(moco.loader.Normalize(norm_mean, norm_std))
+
+    # augmentation transform
+    aug_trans = moco.loader.TwoCropsTransform(transforms.Compose(augmentation))
+
+    train_dataset = dataset.TimeSeriesDataset(time_series, transform=aug_trans)
 
     if args.distributed:
         train_sampler = torch.utils.data.distributed.DistributedSampler(train_dataset)
@@ -392,11 +369,13 @@ def main_worker(gpu, ngpus_per_node, args):
     train_loader = torch.utils.data.DataLoader(
         train_dataset,
         batch_size=args.batch_size,
-        shuffle=True,
+        shuffle=(train_sampler is None),
         num_workers=args.workers,
-        pin_memory=True,
+        pin_memory=args.device.type == "cuda",
+        sampler=train_sampler,
         drop_last=True,
     )
+    os.makedirs(args.save_dir, exist_ok=True)
 
     for epoch in range(args.start_epoch, args.epochs):
         if args.distributed:
@@ -413,12 +392,13 @@ def main_worker(gpu, ngpus_per_node, args):
             save_checkpoint(
                 {
                     "epoch": epoch + 1,
-                    "arch": args.arch,
+                    "arch": args.encoder,
                     "state_dict": model.state_dict(),
                     "optimizer": optimizer.state_dict(),
+                    "normalize": {"mean": norm_mean, "std": norm_std},
                 },
                 is_best=False,
-                filename="checkpoint_{:04d}.pth.tar".format(epoch),
+                filename=os.path.join(args.save_dir, "checkpoint_{:04d}.pth.tar".format(epoch)),
             )
 
 
@@ -441,11 +421,8 @@ def train(train_loader, model, criterion, optimizer, epoch, args):
         # measure data loading time
         data_time.update(time.time() - end)
 
-        if args.gpu is not None:
-            images[0] = images[0].cuda(args.gpu, non_blocking=True)
-            images[1] = images[1].cuda(args.gpu, non_blocking=True)
-        #print(images[0].shape)
-
+        images[0] = images[0].to(args.device, non_blocking=True)
+        images[1] = images[1].to(args.device, non_blocking=True)
 
         # compute output
 
@@ -475,7 +452,7 @@ def train(train_loader, model, criterion, optimizer, epoch, args):
 def save_checkpoint(state, is_best, filename="checkpoint.pth.tar"):
     torch.save(state, filename)
     if is_best:
-        shutil.copyfile(filename, "model_best.pth.tar")
+        shutil.copyfile(filename, os.path.join(os.path.dirname(filename), "model_best.pth.tar"))
 
 
 class AverageMeter:
@@ -553,5 +530,6 @@ def accuracy(output, target, topk=(1,)):
 
 if __name__ == "__main__":
     gc.collect()
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     main()

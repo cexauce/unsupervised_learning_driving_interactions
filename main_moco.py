@@ -232,6 +232,12 @@ def main_worker(gpu, ngpus_per_node, args):
 
     if args.gpu is not None:
         print("Use GPU: {} for training".format(args.gpu))
+        args.device = torch.device("cuda", args.gpu)
+    elif torch.cuda.is_available():
+        args.device = torch.device("cuda")
+    else:
+        args.device = torch.device("cpu")
+    print("Device:", args.device)
 
     if args.distributed:
         if args.dist_url == "env://" and args.rank == -1:
@@ -280,18 +286,14 @@ def main_worker(gpu, ngpus_per_node, args):
             # DistributedDataParallel will divide and allocate batch_size to all
             # available GPUs if device_ids are not set
             model = torch.nn.parallel.DistributedDataParallel(model)
-    elif args.gpu is not None:
-        torch.cuda.set_device(args.gpu)
-        model = model.cuda(args.gpu)
-        # comment out the following line for debugging
-        # raise NotImplementedError("Only DistributedDataParallel is supported.")
-    """else:
-        # AllGather implementation (batch shuffle, queue update, etc.) in
-        # this code only supports DistributedDataParallel.
-        raise NotImplementedError("Only DistributedDataParallel is supported.")"""
+    else:
+        # single process (one GPU or CPU): no batch shuffle across GPUs, see MoCo.forward
+        if args.gpu is not None:
+            torch.cuda.set_device(args.gpu)
+        model = model.to(args.device)
 
     # define loss function (criterion) and optimizer
-    criterion = nn.CrossEntropyLoss().cuda(args.gpu)
+    criterion = nn.CrossEntropyLoss().to(args.device)
 
     optimizer = torch.optim.SGD(
         model.parameters(),
@@ -304,12 +306,7 @@ def main_worker(gpu, ngpus_per_node, args):
     if args.resume:
         if os.path.isfile(args.resume):
             print("=> loading checkpoint '{}'".format(args.resume))
-            if args.gpu is None:
-                checkpoint = torch.load(args.resume)
-            else:
-                # Map model to be loaded to specified single gpu.
-                loc = "cuda:{}".format(args.gpu)
-                checkpoint = torch.load(args.resume, map_location=loc)
+            checkpoint = torch.load(args.resume, map_location=args.device)
             args.start_epoch = checkpoint["epoch"]
             model.load_state_dict(checkpoint["state_dict"])
             optimizer.load_state_dict(checkpoint["optimizer"])
@@ -372,7 +369,7 @@ def main_worker(gpu, ngpus_per_node, args):
         batch_size=args.batch_size,
         shuffle=(train_sampler is None),
         num_workers=args.workers,
-        pin_memory=True,
+        pin_memory=args.device.type == "cuda",
         sampler=train_sampler,
         drop_last=True,
     )
@@ -420,9 +417,8 @@ def train(train_loader, model, criterion, optimizer, epoch, args):
         # measure data loading time
         data_time.update(time.time() - end)
 
-        if args.gpu is not None:
-            images[0] = images[0].cuda(args.gpu, non_blocking=True)
-            images[1] = images[1].cuda(args.gpu, non_blocking=True)
+        images[0] = images[0].to(args.device, non_blocking=True)
+        images[1] = images[1].to(args.device, non_blocking=True)
 
         # compute output
         output, target = model(im_q=images[0], im_k=images[1])
@@ -529,5 +525,6 @@ def accuracy(output, target, topk=(1,)):
 
 if __name__ == "__main__":
     gc.collect()
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     main()

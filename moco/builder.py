@@ -21,7 +21,7 @@ class SimpleModel1(nn.Module):
         
 class SimpleModel2(nn.Module):
     def __init__(self, num_classes):
-        super(SimpleModel, self).__init__()
+        super(SimpleModel2, self).__init__()
         self.fc1 = nn.Linear(400, 200)
         self.fc2 = nn.Linear(200, num_classes)
         
@@ -66,13 +66,14 @@ class Simple1DNet3(nn.Module):
         # Assuming the input length is 200, calculate the flattened size after conv layers
         self.flatten = nn.Flatten()
         output_length = (input_length-f+2*p)+1 #((input_length-f+2*p)/s)+1
-        self.fc1 = nn.Linear(16 * output_length//2, num_classes)
+        self.fc1 = nn.Linear(16 * (output_length//2), num_classes)
 
     def forward(self, x):
-        x = torch.reshape(x ,(-1,3, 200))
+        # x : [batch, time, features] -> [batch, features (channels), time]
+        x = x.transpose(1, 2)
         x = F.relu(self.conv1(x))
         x = self.pool(x)
-        x = x.reshape((-1,1584))  # 1584 = n_channels_out * output_length//2 = 16 * 198//2
+        x = self.flatten(x)  # 16 * output_length//2 = 16 * 198//2 = 1584
         x = self.fc1(x)
         return x
 
@@ -85,9 +86,7 @@ class SimpleLSTM(nn.Module):
 
     def forward(self, x):
         # LSTM forward pass
-        #print("x : ", x.shape)
-        x = torch.reshape(x, (-1, 200, 3))
-        #print("x : ", x.shape)
+        # x : [batch, time, features]
         out, (hn, cn) = self.lstm(x)
         out = self.fc(F.relu(out[:, -1, :]))  # Take the last output for final prediction
         return out
@@ -116,14 +115,13 @@ class MoCo(nn.Module):
         self.encoder_q = base_encoder(num_classes=dim)
         self.encoder_k = base_encoder(num_classes=dim)
 
-        if mlp:  # hack: brute-force replacement
-            dim_mlp = self.encoder_q.fc.weight.shape[1]
-            self.encoder_q.fc = nn.Sequential(
-                nn.Linear(dim_mlp, dim_mlp), nn.ReLU(), self.encoder_q.fc
-            )
-            self.encoder_k.fc = nn.Sequential(
-                nn.Linear(dim_mlp, dim_mlp), nn.ReLU(), self.encoder_k.fc
-            )
+        if mlp:  # hack: brute-force replacement of the last layer (named fc or fc1)
+            fc = "fc" if hasattr(self.encoder_q, "fc") else "fc1"
+            dim_mlp = getattr(self.encoder_q, fc).weight.shape[1]
+            for encoder in (self.encoder_q, self.encoder_k):
+                setattr(encoder, fc, nn.Sequential(
+                    nn.Linear(dim_mlp, dim_mlp), nn.ReLU(), getattr(encoder, fc)
+                ))
 
         for param_q, param_k in zip(
             self.encoder_q.parameters(), self.encoder_k.parameters()
@@ -177,7 +175,7 @@ class MoCo(nn.Module):
         num_gpus = batch_size_all // batch_size_this
 
         # random shuffle index
-        idx_shuffle = torch.randperm(batch_size_all).cuda()
+        idx_shuffle = torch.randperm(batch_size_all, device=x.device)
 
         # broadcast to all gpus
         torch.distributed.broadcast(idx_shuffle, src=0)
@@ -226,14 +224,16 @@ class MoCo(nn.Module):
         with torch.no_grad():  # no gradient to keys
             self._momentum_update_key_encoder()  # update the key encoder
 
-            # shuffle for making use of BN
-            im_k, idx_unshuffle = self._batch_shuffle_ddp(im_k)
+            if is_distributed():
+                # shuffle for making use of BN
+                im_k, idx_unshuffle = self._batch_shuffle_ddp(im_k)
 
             k = self.encoder_k(im_k)  # keys: NxC
             k = nn.functional.normalize(k, dim=1)
 
-            # undo shuffle
-            k = self._batch_unshuffle_ddp(k, idx_unshuffle)
+            if is_distributed():
+                # undo shuffle
+                k = self._batch_unshuffle_ddp(k, idx_unshuffle)
 
         # compute logits
         # Einstein sum is more intuitive
@@ -250,7 +250,7 @@ class MoCo(nn.Module):
         logits /= self.T
 
         # labels: positive key indicators
-        labels = torch.zeros(logits.shape[0], dtype=torch.long).cuda()
+        labels = torch.zeros(logits.shape[0], dtype=torch.long, device=logits.device)
 
         # dequeue and enqueue
         self._dequeue_and_enqueue(k)
@@ -259,12 +259,19 @@ class MoCo(nn.Module):
 
 
 # utils
+def is_distributed():
+    return torch.distributed.is_available() and torch.distributed.is_initialized()
+
+
 @torch.no_grad()
 def concat_all_gather(tensor):
     """
     Performs all_gather operation on the provided tensors.
     *** Warning ***: torch.distributed.all_gather has no gradient.
+    Returns the tensor unchanged when not running distributed (single process).
     """
+    if not is_distributed():
+        return tensor
     tensors_gather = [
         torch.ones_like(tensor) for _ in range(torch.distributed.get_world_size())
     ]

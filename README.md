@@ -35,10 +35,33 @@ diff main_lincls.py <(curl https://raw.githubusercontent.com/pytorch/examples/ma
 ```
 
 
-### Unsupervised Training
-'''
-python main_moco.py   -a resnet18   --lr 0.03   --batch-size 64   --dist-url 'tcp://localhost:10001' --multiprocessing-distributed --world-size 1 --rank 0 \ DIR --dummy
-'''
+### Vehicle interaction trajectories (`main_moco1.py`)
+
+Environment (CPU is fine; a GPU is used automatically when available):
+```
+conda create -n uic python=3.11 pip
+conda activate uic
+pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision   # or the CUDA build
+pip install pandas numpy scikit-learn matplotlib
+```
+
+Input: a csv with one row per (encounter, time step), an `encounter_id` column and the features
+(r, cos(theta), sin(theta)) from the third column on; all encounters have the same length (200).
+
+```
+# real data (default path: ../Data/Relative Polar Coord r_cos_sin.csv)
+python main_moco1.py "../Data/Relative Polar Coord r_cos_sin.csv" -e lstm -b 64 --moco-k 1024 --save-dir runs/lstm
+
+# synthetic encounters, to check the pipeline
+python main_moco1.py --dummy --epochs 2 -b 64 --moco-k 1024
+```
+`-e conv1d` selects the 1D-CNN encoder; `--aug-plus` adds reference switching and theta noise; `--noise-r` sets the r noise.
+Keep `--moco-k` (the number of negatives) below the number of encounters and a multiple of the batch size.
+
+### Unsupervised Training (images, `main_moco.py`)
+```
+python main_moco.py -a resnet18 --lr 0.03 --batch-size 64 --dummy DIR
+```
 
 This implementation only supports **multi-gpu**, **DistributedDataParallel** training, which is faster and simpler; single-gpu or DataParallel training is not supported.
 
