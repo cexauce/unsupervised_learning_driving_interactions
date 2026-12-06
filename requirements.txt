@@ -1,0 +1,18 @@
+# Python >= 3.11. Lower bounds are the versions this was tested with.
+# For the CPU-only build of torch, install it first (see README):
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+
+# training (main_moco1.py, dataset.py, moco/)
+torch>=2.15
+torchvision>=0.29
+numpy>=2.4
+pandas>=3.1
+pillow>=13.0
+
+# analysis of the learned features (clustering, t-SNE, plots)
+scikit-learn>=1.9
+matplotlib>=3.11
+
+# Not included, install only if needed:
+#   AnimateEncounter.py (Jupyter only):  pip install jupyter
+#   detection/ (original MoCo code):     detectron2, see detection/README.md
