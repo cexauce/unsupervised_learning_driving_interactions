@@ -6,7 +6,7 @@ Identify and cluster typical **interactions between road agents** from their tra
 labels**.
 
 <p align="center">
-  <img src="docs/two_cars_intersection.jpg" width="700" alt="Two cars at a 4-way intersection: A turns left, B goes straight">
+  <img src="docs/images/two_cars_intersection.jpg" width="700" alt="Two cars at a 4-way intersection: A turns left, B goes straight">
   <br>
   <em>A typical 2-car interaction: A and B arrive at a 4-way intersection at the same time. B has
   priority, so A waits, B goes straight, then A turns left.</em>
@@ -163,6 +163,8 @@ to visualize them, or `torch.cdist` to find the nearest neighbours of an encount
 | `dataset.py` | CSV loader, synthetic encounter generator, `TimeSeriesDataset` |
 | `moco/builder.py` | MoCo model (query/key encoders, queue) and the encoders `SimpleLSTM`, `Simple1DNet3` |
 | `moco/loader.py` | trajectory augmentations (`AugNoiseR`, `AugNoiseTheta`, `AugReferenceSwitch`, `Normalize`) |
+| `docs/` | project report and slides (`CAOR___Unsupervised_Interaction_Classification.pdf`, `Presentation.pdf/.pptx`); `docs/images/` holds the README images |
+| `results/` | outputs of the analysis notebook (t-SNE plots, nearest neighbours); not tracked by git |
 | `AnimateEncounter.py` | helper to animate an encounter from its GPS coordinates; paste into a Jupyter notebook (needs `jupyter`, it is not an importable module) |
 | `main_moco.py`, `main_lincls.py`, `detection/` | original MoCo code for images (ImageNet), kept for reference |
 

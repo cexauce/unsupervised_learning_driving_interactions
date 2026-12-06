@@ -1,8 +1,11 @@
-# data and generated outputs
+# data and generated outputs (results/: t-SNE plots, nearest neighbours, ... from the notebook)
 *.zip
 *.csv
 *.png
 *.jpg
+results/
+
+# project documentation (report, slides, README images) is tracked
 !docs/**
 
 # checkpoints and training runs
