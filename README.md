@@ -1,6 +1,6 @@
 # Unsupervised Interaction Classification
 
-Colombe M'Boungou, Sascha Hornhauer — Center for Robotics (CAOR)
+Colombe Exauce — Center for Robotics (CAOR)
 
 Identify and cluster typical **interactions between road agents** from their trajectories, **without
 labels**.
